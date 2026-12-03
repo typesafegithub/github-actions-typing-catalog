@@ -32,6 +32,8 @@ inputs:
     type: string
   package-manager-cache:
     type: boolean
+  allow-alpha:
+    type: boolean
 outputs:
   cache-hit:
     type: boolean
