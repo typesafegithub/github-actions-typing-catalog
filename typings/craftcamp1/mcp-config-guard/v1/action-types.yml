@@ -36,14 +36,14 @@ inputs:
     type: boolean
 outputs:
   errors:
-    type: string
+    type: integer
   warnings:
-    type: string
+    type: integer
   total-findings:
-    type: string
+    type: integer
   files-scanned:
-    type: string
+    type: integer
   fixes-applied:
-    type: string
+    type: integer
   sarif-file:
     type: string
