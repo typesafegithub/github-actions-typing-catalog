@@ -1,0 +1,49 @@
+# See https://github.com/typesafegithub/github-actions-typing
+inputs:
+  path:
+    type: list
+    separator: "\n"
+    list-item:
+      type: string
+  format:
+    type: enum
+    allowed-values:
+    - text
+    - json
+    - sarif
+  fail-on:
+    type: enum
+    allowed-values:
+    - error
+    - warning
+    - none
+  disable-rules:
+    type: list
+    separator: ','
+    list-item:
+      type: string
+  sarif-file:
+    type: string
+  fix:
+    type: boolean
+  timeout-ms:
+    type: integer
+  annotate:
+    type: boolean
+  step-summary:
+    type: boolean
+  recommendations:
+    type: boolean
+outputs:
+  errors:
+    type: string
+  warnings:
+    type: string
+  total-findings:
+    type: string
+  files-scanned:
+    type: string
+  fixes-applied:
+    type: string
+  sarif-file:
+    type: string
