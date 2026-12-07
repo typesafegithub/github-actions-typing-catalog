@@ -1,6 +1,5 @@
 # GitHub Actions Typing Catalog
 
-
 This repository contains type definitions for various GitHub Actions APIs (inputs and outputs). It's best for action
 owners to provide the typings themselves and host them from within their repositories (see
 [typesafegithub/github-actions-typing](https://github.com/typesafegithub/github-actions-typing)), but if it's
