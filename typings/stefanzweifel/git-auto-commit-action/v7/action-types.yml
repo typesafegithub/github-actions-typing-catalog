@@ -60,6 +60,8 @@ inputs:
     type: string
   disable_pull_request_target_trigger_warning:
     type: boolean
+  allow_new_gitlinks:
+    type: boolean
 
 outputs:
   changes_detected:
