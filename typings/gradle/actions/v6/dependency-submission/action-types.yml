@@ -140,6 +140,12 @@ inputs:
       - enhanced
       - basic
 
+  develocity-url:
+    type: string
+
+  develocity-allow-untrusted-server:
+    type: boolean
+
 outputs:
   build-scan-url:
     type: string

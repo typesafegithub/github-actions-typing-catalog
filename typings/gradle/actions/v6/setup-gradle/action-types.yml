@@ -163,6 +163,33 @@ inputs:
       - enhanced
       - basic
 
+  develocity-enforce-build-cache:
+    type: string
+
+  develocity-remote-build-cache-enabled:
+    type: string
+
+  develocity-remote-build-cache-push:
+    type: string
+
+  develocity-remote-build-cache-server:
+    type: string
+
+  develocity-remote-build-cache-path:
+    type: string
+
+  develocity-remote-build-cache-allow-insecure-protocol:
+    type: boolean
+
+  develocity-remote-build-cache-allow-untrusted-server:
+    type: boolean
+
+  develocity-local-build-cache-enabled:
+    type: string
+
+  develocity-local-build-cache-push:
+    type: string
+
 outputs:
   build-scan-url:
     type: string
