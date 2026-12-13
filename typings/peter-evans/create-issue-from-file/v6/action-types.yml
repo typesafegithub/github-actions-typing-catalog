@@ -20,6 +20,8 @@ inputs:
     separator: ','
     list-item:
       type: string
+  type:
+    type: string
 outputs:
   issue-number:
     type: integer
