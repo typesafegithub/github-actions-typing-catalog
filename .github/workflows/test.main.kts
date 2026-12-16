@@ -297,18 +297,27 @@ private fun validateTypings(sha: String, baseRef: String?) {
         val manifestInputs = manifest.names("inputs")
         val manifestOutputs = manifest.names("outputs")
 
-        val inferences = compareTypings(typings, manifest)
-        validatedActionKeys += action.key
-        mismatches += inferences.filter { it.isMismatch }.map { TypingMismatch(action, it) }
+        val upstreamTypings = fetchUpstreamTypings(action)
+        if (upstreamTypings != null) {
+            println("  Using upstream action-types.yml from the action repository as the source of truth")
+            val upstreamIssues = compareToUpstreamTypings(typings, upstreamTypings)
+            upstreamIssues.forEach { issue ->
+                validationErrors += "$actionDescription: $issue"
+            }
+        } else {
+            val inferences = compareTypings(typings, manifest)
+            validatedActionKeys += action.key
+            mismatches += inferences.filter { it.isMismatch }.map { TypingMismatch(action, it) }
 
-        inferences.forEach { inference ->
-            val warning = if (inference.isMismatch) "\u26A0\uFE0F " else ""
-            val reason = inference.reason?.let { " ($it)" } ?: ""
-            val label = if (inference.section == "inputs") "Input" else "Output"
-            println(
-                "  ${warning}$label `${inference.name}`: actual `${formatTyping(inference.actual)}`, " +
-                    "inferred `${formatTyping(inference.inferred)}`$reason"
-            )
+            inferences.forEach { inference ->
+                val warning = if (inference.isMismatch) "\u26A0\uFE0F " else ""
+                val reason = inference.reason?.let { " ($it)" } ?: ""
+                val label = if (inference.section == "inputs") "Input" else "Output"
+                println(
+                    "  ${warning}$label `${inference.name}`: actual `${formatTyping(inference.actual)}`, " +
+                        "inferred `${formatTyping(inference.inferred)}`$reason"
+                )
+            }
         }
 
         if (typingsInputs != manifestInputs || typingsOutputs != manifestOutputs) {
@@ -393,14 +402,10 @@ private fun validateAllMajorVersionsPresent(baseRef: String?) {
 }
 
 private fun listActionVersionsToValidate(sha: String, baseRef: String?): Stream<ActionCoords> =
-    baseRef.let { baseRef ->
-        if (baseRef == null) {
-            println("Validating all typings")
-            listAllActionManifestFilesInRepo()
-        } else {
-            println("Only validating changed typings")
-            listAffectedActionManifestFiles(sha = sha, baseRef = baseRef)
-        }.map { it.toActionCoords() }
+    // TEMPORARY: validate all typings on PRs too (remove before merge).
+    run {
+        println("Validating all typings (temporary PR override; sha=$sha baseRef=$baseRef)")
+        listAllActionManifestFilesInRepo().map { it.toActionCoords() }
     }
 
 private fun Path.toActionCoords(): ActionCoords {
@@ -591,20 +596,48 @@ private fun dumpTypingMismatchBaseline() {
         .map { it.toActionCoords() }
         .toList()
         .flatMap { action ->
-            val manifest = fetchManifest(action)
-            if (manifest == null) {
-                println("\u26A0\uFE0F No manifest found for ${action.key}, skipping")
+            val upstreamTypings = fetchUpstreamTypings(action)
+            if (upstreamTypings != null) {
+                println("ℹ️ ${action.key} has upstream action-types.yml, skipping heuristic mismatch baseline")
                 emptyList()
             } else {
-                compareTypings(loadTypings(action.pathToTypings), manifest)
-                    .filter { it.isMismatch }
-                    .map { TypingMismatch(action, it) }
+                val manifest = fetchManifest(action)
+                if (manifest == null) {
+                    println("\u26A0\uFE0F No manifest found for ${action.key}, skipping")
+                    emptyList()
+                } else {
+                    compareTypings(loadTypings(action.pathToTypings), manifest)
+                        .filter { it.isMismatch }
+                        .map { TypingMismatch(action, it) }
+                }
             }
         }
         .sortedWith(mismatchComparator)
 
     File(mismatchBaselinePath).writeText(renderMismatchBaseline(mismatches))
     println("Wrote ${mismatches.size} mismatches to $mismatchBaselinePath")
+}
+
+private fun compareToUpstreamTypings(typings: Map<*, *>, upstream: Map<*, *>): List<String> {
+    val issues = mutableListOf<String>()
+    listOf("inputs", "outputs").forEach { section ->
+        val actualNames = typings.names(section)
+        val upstreamNames = upstream.names(section)
+        (upstreamNames - actualNames).sorted().forEach { name ->
+            issues += "missing $section `$name` present in upstream action-types.yml"
+        }
+        (actualNames - upstreamNames).sorted().forEach { name ->
+            issues += "extra $section `$name` not present in upstream action-types.yml"
+        }
+        actualNames.intersect(upstreamNames).sorted().forEach { name ->
+            val actual = (typings.definition(section, name) as? Map<*, *>)?.asTypingMap() ?: emptyMap<String, Any?>()
+            val expected = (upstream.definition(section, name) as? Map<*, *>)?.asTypingMap() ?: emptyMap<String, Any?>()
+            if (actual != expected) {
+                issues += "$section `$name` differs from upstream action-types.yml: actual: {${formatTyping(actual)}}, upstream: {${formatTyping(expected)}}"
+            }
+        }
+    }
+    return issues
 }
 
 private fun renderMismatchBaseline(mismatches: List<TypingMismatch>): String {
@@ -636,6 +669,18 @@ private fun fetchManifest(action: ActionCoords): Map<String, Any>? {
                 null
             }
         }?.let { Load().loadOne(string = it) } as Map<String, Any>?
+}
+
+private fun fetchUpstreamTypings(action: ActionCoords): Map<String, Any>? {
+    val list = listOf(action.actionTypesYmlUrl, action.actionTypesYamlUrl)
+    return list
+        .firstNotNullOfOrNull { url ->
+            try {
+                URI(url).toURL().readText()
+            } catch (e: IOException) {
+                null
+            }
+        }?.let { Load().loadOne(string = it) } as? Map<String, Any>
 }
 
 private fun JsonSchema.checkForSchemaComplianceErrors(typings: Map<String, Any>): String? {
@@ -687,6 +732,10 @@ private fun listGithubRefs(owner: String, name: String): List<String> {
 private val ActionCoords.actionYmlUrl: String get() = "https://raw.githubusercontent.com/$owner/$name/$version$subName/action.yml"
 
 private val ActionCoords.actionYamlUrl: String get() = "https://raw.githubusercontent.com/$owner/$name/$version$subName/action.yaml"
+
+private val ActionCoords.actionTypesYmlUrl: String get() = "https://raw.githubusercontent.com/$owner/$name/$version$subName/action-types.yml"
+
+private val ActionCoords.actionTypesYamlUrl: String get() = "https://raw.githubusercontent.com/$owner/$name/$version$subName/action-types.yaml"
 
 /**
  * For most actions, it's empty.

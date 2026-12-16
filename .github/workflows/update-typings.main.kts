@@ -352,6 +352,8 @@ private fun applyFileFix(fix: FileFix, baseRevision: String? = null): AppliedCha
         return null
     }
 
+    val upstreamTypings = fetchUpstreamTypings(fix.action, fix.actionPath)
+
     val targetFile = File(fix.typingsPath)
     val basePath = fix.copyFromTypingsPath ?: fix.typingsPath
     val baseText = if (baseRevision == null) {
@@ -361,19 +363,40 @@ private fun applyFileFix(fix: FileFix, baseRevision: String? = null): AppliedCha
         readFileAtRevision(baseRevision, basePath)
     }
 
-    val manifestInputs = manifest.names("inputs")
-    val manifestOutputs = manifest.names("outputs")
     val existingInputs = entryNames(baseText, "inputs")
     val existingOutputs = entryNames(baseText, "outputs")
 
-    val addedInputs = manifestInputs.filterNot { it in existingInputs }.associateWith { inputName ->
-        inferType(manifest.definition("inputs", inputName), inputName)
+    val addedInputs: Map<String, TypeInference>
+    val removedInputs: Set<String>
+    val addedOutputs: Map<String, TypeInference>
+    val removedOutputs: Set<String>
+    val sourceNote: String?
+
+    if (upstreamTypings != null) {
+        val upstreamInputs = upstreamTypings.names("inputs")
+        val upstreamOutputs = upstreamTypings.names("outputs")
+        addedInputs = upstreamInputs.filterNot { it in existingInputs }.associateWith { inputName ->
+            upstreamTypeInference(upstreamTypings.definition("inputs", inputName), manifest.definition("inputs", inputName))
+        }
+        removedInputs = existingInputs.filterNot { it in upstreamInputs }.toSet()
+        addedOutputs = upstreamOutputs.filterNot { it in existingOutputs }.associateWith { outputName ->
+            upstreamTypeInference(upstreamTypings.definition("outputs", outputName), manifest.definition("outputs", outputName))
+        }
+        removedOutputs = existingOutputs.filterNot { it in upstreamOutputs }.toSet()
+        sourceNote = "Used upstream action-types.yml from the action repository."
+    } else {
+        val manifestInputs = manifest.names("inputs")
+        val manifestOutputs = manifest.names("outputs")
+        addedInputs = manifestInputs.filterNot { it in existingInputs }.associateWith { inputName ->
+            inferType(manifest.definition("inputs", inputName), inputName)
+        }
+        removedInputs = existingInputs.filterNot { it in manifestInputs }.toSet()
+        addedOutputs = manifestOutputs.filterNot { it in existingOutputs }.associateWith { outputName ->
+            inferType(manifest.definition("outputs", outputName))
+        }
+        removedOutputs = existingOutputs.filterNot { it in manifestOutputs }.toSet()
+        sourceNote = null
     }
-    val removedInputs = existingInputs.filterNot { it in manifestInputs }.toSet()
-    val addedOutputs = manifestOutputs.filterNot { it in existingOutputs }.associateWith { outputName ->
-        inferType(manifest.definition("outputs", outputName))
-    }
-    val removedOutputs = existingOutputs.filterNot { it in manifestOutputs }.toSet()
 
     val isNewVersion = fix.copiedFromVersion != null
     if (baseRevision == null &&
@@ -402,6 +425,7 @@ private fun applyFileFix(fix: FileFix, baseRevision: String? = null): AppliedCha
         removedInputs = removedInputs,
         addedOutputs = addedOutputs,
         removedOutputs = removedOutputs,
+        sourceNote = sourceNote,
     )
 }
 
@@ -422,6 +446,10 @@ private fun buildPullRequestBody(action: ActionKey, changes: List<AppliedChange>
         appendLine()
         if (change.copiedFromVersion != null) {
             appendLine("Copied from `${change.copiedFromVersion}` and reconciled against the action manifest.")
+            appendLine()
+        }
+        if (change.sourceNote != null) {
+            appendLine(change.sourceNote)
             appendLine()
         }
         change.addedInputs.forEach { (name, inference) ->
@@ -455,22 +483,29 @@ private fun formatDescription(description: String): String = whitespaceRegex.rep
 
 private fun fetchManifest(action: ActionKey, actionPath: String?): Map<String, Any?>? {
     val pathSuffix = actionPath?.let { "/$it" } ?: ""
+    return fetchRawYamlFiles(action, actionPath, listOf("action.yml", "action.yaml")).also {
+        if (it == null) {
+            println("Tried ${action.owner}/${action.name}@${action.version}$pathSuffix.")
+        }
+    }
+}
+
+private fun fetchUpstreamTypings(action: ActionKey, actionPath: String?): Map<String, Any?>? =
+    fetchRawYamlFiles(action, actionPath, listOf("action-types.yml", "action-types.yaml"))
+
+private fun fetchRawYamlFiles(action: ActionKey, actionPath: String?, fileNames: List<String>): Map<String, Any?>? {
     val encodedPath = actionPath
         ?.split('/')
         ?.joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8).replace("+", "%20") }
         ?.let { "/$it" }
         ?: ""
 
-    return listOf("action.yml", "action.yaml").firstNotNullOfOrNull { fileName ->
+    return fileNames.firstNotNullOfOrNull { fileName ->
         val url = "https://raw.githubusercontent.com/${action.owner}/${action.name}/${action.version}$encodedPath/$fileName"
         try {
             loadYaml(URI(url).toURL().readText())
         } catch (_: Exception) {
             null
-        }
-    }.also {
-        if (it == null) {
-            println("Tried ${action.owner}/${action.name}@${action.version}$pathSuffix.")
         }
     }
 }
@@ -498,6 +533,33 @@ private fun inferType(definition: Any?, inputName: String? = null): TypeInferenc
         namedValues = heuristic.namedValues,
         description = heuristic.description,
     )
+}
+
+private fun upstreamTypeInference(upstreamDefinition: Any?, manifestDefinition: Any?): TypeInference {
+    val upstream = (upstreamDefinition as? Map<*, *>)?.asTypingMap() ?: emptyMap()
+    val manifest = manifestDefinition as? Map<*, *>
+    val description = (manifest?.get("description") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    val type = upstream["type"]?.toString() ?: "string"
+    val listItem = upstream["list-item"] as? Map<*, *>
+    return TypeInference(
+        type = type,
+        reason = "the action repository provides action-types.yml",
+        separator = upstream["separator"]?.toString(),
+        listItemType = listItem?.get("type")?.toString(),
+        allowedValues = (upstream["allowed-values"] as? List<*>)?.map { it.toString() },
+        name = upstream["name"]?.toString(),
+        namedValues = (upstream["named-values"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v },
+        description = description,
+    )
+}
+
+private fun Map<*, *>.asTypingMap(): Map<String, Any?> =
+    entries.associate { (key, value) -> key.toString() to normalizeTypingValue(value) }
+
+private fun normalizeTypingValue(value: Any?): Any? = when (value) {
+    is Map<*, *> -> value.entries.associate { (key, entryValue) -> key.toString() to normalizeTypingValue(entryValue) }
+    is List<*> -> value.map { normalizeTypingValue(it) }
+    else -> value
 }
 
 private fun entryNames(text: String, sectionName: String): Set<String> {
@@ -706,6 +768,7 @@ private data class AppliedChange(
     val removedInputs: Set<String>,
     val addedOutputs: Map<String, TypeInference>,
     val removedOutputs: Set<String>,
+    val sourceNote: String? = null,
 )
 
 private data class ExistingPullRequest(
@@ -787,5 +850,30 @@ private class UpdateTypingsTest : FunSpec({
 
         body shouldContain "- `token` (input): added with type `string`. Description: The token to use."
         body shouldContain "- `result` (output): added with type `string`. Description: The result."
+    }
+
+    test("PR body mentions upstream typings source when used") {
+        val body = buildPullRequestBody(
+            action = ActionKey("some-owner", "some-action", "v1"),
+            changes = listOf(
+                AppliedChange(
+                    typingsPath = "typings/some-owner/some-action/v1/action-types.yml",
+                    copiedFromVersion = null,
+                    addedInputs = mapOf(
+                        "token" to TypeInference(
+                            type = "string",
+                            reason = "the action repository provides action-types.yml",
+                        ),
+                    ),
+                    removedInputs = emptySet(),
+                    addedOutputs = emptyMap(),
+                    removedOutputs = emptySet(),
+                    sourceNote = "Used upstream action-types.yml from the action repository.",
+                ),
+            ),
+        )
+
+        body shouldContain "Used upstream action-types.yml from the action repository."
+        body shouldContain "because the action repository provides action-types.yml"
     }
 })
