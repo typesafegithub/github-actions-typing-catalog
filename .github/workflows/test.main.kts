@@ -402,14 +402,10 @@ private fun validateAllMajorVersionsPresent(baseRef: String?) {
 }
 
 private fun listActionVersionsToValidate(sha: String, baseRef: String?): Stream<ActionCoords> =
-    baseRef.let { baseRef ->
-        if (baseRef == null) {
-            println("Validating all typings")
-            listAllActionManifestFilesInRepo()
-        } else {
-            println("Only validating changed typings")
-            listAffectedActionManifestFiles(sha = sha, baseRef = baseRef)
-        }.map { it.toActionCoords() }
+    // TEMPORARY: validate all typings on PRs too (remove before merge).
+    run {
+        println("Validating all typings (temporary PR override; sha=$sha baseRef=$baseRef)")
+        listAllActionManifestFilesInRepo().map { it.toActionCoords() }
     }
 
 private fun Path.toActionCoords(): ActionCoords {
