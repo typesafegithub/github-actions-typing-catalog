@@ -1,7 +1,7 @@
 #!/usr/bin/env kotlin
 @file:Repository("https://repo1.maven.org/maven2/")
 @file:DependsOn("io.kotest:kotest-framework-engine-jvm:6.2.7")
-@file:DependsOn("io.kotest:kotest-assertions-core-jvm:6.2.7")
+@file:DependsOn("io.kotest:kotest-assertions-core-jvm:6.3.0")
 @file:DependsOn("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0")
 
 import io.kotest.core.spec.SpecRef
