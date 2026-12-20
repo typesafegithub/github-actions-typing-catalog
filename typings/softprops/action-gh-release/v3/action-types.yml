@@ -55,3 +55,9 @@ outputs:
     type: string
   assets:
     type: string
+  created:
+    type: string
+  tag_name:
+    type: string
+  body:
+    type: string
